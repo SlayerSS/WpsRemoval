@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -23,11 +24,13 @@ namespace WpsRemoval
         static readonly Color LogFg = Color.FromArgb(214, 220, 230);
         static readonly Color Installed = Color.FromArgb(10, 110, 84);
         static readonly Color Leftover = Color.FromArgb(160, 100, 10);
+        static readonly Color NoAccess = Color.FromArgb(140, 50, 40);
 
         Label _title, _subtitle, _identity, _credit, _banner, _accounts, _summary, _detailsTitle, _logTitle;
         TextBox _details;
         ListView _list;
-        Button _rescan, _unblock, _remove, _removeAll, _ru, _en, _openLog;
+        Button _rescan, _elevate, _unblock, _remove, _removeAll, _ru, _en, _openLog;
+        TableLayoutPanel _left;
         CheckBox _machine, _block, _backup;
         ToolTip _tips;
         RichTextBox _log;
@@ -69,6 +72,7 @@ namespace WpsRemoval
             _ru.Click += (s, e) => L.Apply(true, true);
             _en.Click += (s, e) => L.Apply(false, true);
             _rescan.Click += (s, e) => { if (!_busy) Scan(); };
+            _elevate.Click += (s, e) => Elevate();
             _remove.Click += async (s, e) => await RemoveSelectedAsync();
             _removeAll.Click += async (s, e) => await RemoveAllAsync();
             _unblock.Click += async (s, e) => await UnblockAsync();
@@ -137,12 +141,13 @@ namespace WpsRemoval
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 410));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Color.White, Padding = new Padding(12), Margin = new Padding(0, 0, 10, 0) };
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            _left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Color.White, Padding = new Padding(12), Margin = new Padding(0, 0, 10, 0) };
+            _left.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            _left.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            _left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            _left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            _left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             _accounts = SectionLabel();
             _summary = new Label { Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9f), TextAlign = ContentAlignment.MiddleLeft };
             _list = new ListView
@@ -158,14 +163,17 @@ namespace WpsRemoval
             _list.Columns.Add("", 260);
             _list.Columns.Add("", 110);
             _rescan = FlatButton(false);
+            _elevate = FlatButton(false);
+            _elevate.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             _unblock = FlatButton(false);
             _unblock.Font = new Font("Segoe UI", 9f);
             _unblock.ForeColor = Muted;
-            left.Controls.Add(_accounts, 0, 0);
-            left.Controls.Add(_summary, 0, 1);
-            left.Controls.Add(_list, 0, 2);
-            left.Controls.Add(_rescan, 0, 3);
-            left.Controls.Add(_unblock, 0, 4);
+            _left.Controls.Add(_accounts, 0, 0);
+            _left.Controls.Add(_summary, 0, 1);
+            _left.Controls.Add(_list, 0, 2);
+            _left.Controls.Add(_elevate, 0, 3);
+            _left.Controls.Add(_rescan, 0, 4);
+            _left.Controls.Add(_unblock, 0, 5);
 
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = Color.White, Padding = new Padding(18, 12, 18, 12), Margin = new Padding(0) };
             right.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
@@ -201,7 +209,7 @@ namespace WpsRemoval
             right.Controls.Add(_remove, 0, 5);
             right.Controls.Add(_removeAll, 0, 6);
 
-            body.Controls.Add(left, 0, 0);
+            body.Controls.Add(_left, 0, 0);
             body.Controls.Add(right, 1, 0);
             return body;
         }
@@ -297,9 +305,15 @@ namespace WpsRemoval
             _banner.Text = L.T("hint");
             _accounts.Text = L.T("sec.accounts");
             _summary.Text = string.Format(L.T("summary"), _hits.Count,
-                _hits.Count(h => h.State == WpsState.Installed), _hits.Count(h => h.State == WpsState.Leftovers));
+                _hits.Count(h => h.State == WpsState.Installed), _hits.Count(h => h.State == WpsState.Leftovers),
+                _hits.Count(h => h.State == WpsState.NoAccess));
             _detailsTitle.Text = L.T("sec.details");
             _rescan.Text = L.T("btn.rescan");
+            _elevate.Text = L.T("btn.elevate");
+            _tips.SetToolTip(_elevate, L.T("tip.elevate"));
+            bool elevate = !Admin.IsAdmin;
+            _elevate.Visible = elevate;
+            _left.RowStyles[3].Height = elevate ? 42 : 0;
             _unblock.Text = L.T("btn.unblock");
             _remove.Text = L.T("btn.remove");
             _removeAll.Text = string.Format(L.T("btn.removeAll"), _hits.Count(h => h.HasWps));
@@ -332,6 +346,7 @@ namespace WpsRemoval
         {
             return state == WpsState.Installed ? L.T("state.installed")
                  : state == WpsState.Leftovers ? L.T("state.leftovers")
+                 : state == WpsState.NoAccess ? L.T("state.noAccess")
                  : L.T("state.none");
         }
 
@@ -350,7 +365,10 @@ namespace WpsRemoval
                     item.SubItems.Add(StateText(hit.State));
                     item.Tag = hit;
                     item.UseItemStyleForSubItems = true;
-                    item.ForeColor = hit.State == WpsState.Installed ? Installed : hit.State == WpsState.Leftovers ? Leftover : Muted;
+                    item.ForeColor = hit.State == WpsState.Installed ? Installed
+                        : hit.State == WpsState.Leftovers ? Leftover
+                        : hit.State == WpsState.NoAccess ? NoAccess
+                        : Muted;
                     if (hit.HasWps) item.Font = _bold;
                     _list.Items.Add(item);
                     if (keep != null && hit.Sid.Equals(keep, StringComparison.OrdinalIgnoreCase)) pick = item;
@@ -373,7 +391,7 @@ namespace WpsRemoval
         void FitColumns()
         {
             if (_list.Columns.Count < 2) return;
-            _list.Columns[1].Width = 110;
+            _list.Columns[1].Width = 124;
             _list.Columns[0].Width = Math.Max(160, _list.ClientSize.Width - 114);
         }
 
@@ -390,7 +408,9 @@ namespace WpsRemoval
             sb.Append(L.T("lbl.state")).Append(":  ").Append(StateText(_selected.State)).Append(nl);
             sb.Append(L.T("lbl.profile")).Append(":  ").Append(_selected.ProfilePath).Append(nl).Append(nl);
 
-            if (_selected.HasWps)
+            if (_selected.State == WpsState.NoAccess)
+                sb.Append(L.T("det.noAccess")).Append(nl);
+            else if (_selected.HasWps)
             {
                 sb.Append(L.T("det.willDelete")).Append(nl);
                 foreach (string dir in _selected.Folders) sb.Append(string.Format(L.T("det.folder"), dir)).Append(nl);
@@ -411,16 +431,38 @@ namespace WpsRemoval
 
         void UpdateButtons()
         {
-            bool canSelected = _selected != null && (_selected.HasWps || _machine.Checked);
+            bool canSelected = _selected != null && _selected.State != WpsState.NoAccess && (_selected.HasWps || _machine.Checked);
             _remove.Enabled = !_busy && canSelected;
             _removeAll.Enabled = !_busy && _hits.Any(h => h.HasWps);
             _rescan.Enabled = !_busy;
+            _elevate.Enabled = !_busy && !Admin.IsAdmin;
             _unblock.Enabled = !_busy;
             _machine.Enabled = !_busy;
             _block.Enabled = !_busy;
             _backup.Enabled = !_busy;
             _list.Enabled = !_busy;
             _ru.Enabled = _en.Enabled = !_busy;
+        }
+
+        void Elevate()
+        {
+            if (_busy || Admin.IsAdmin) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = Environment.ProcessPath ?? Application.ExecutablePath,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                });
+                Close();
+            }
+            catch (Win32Exception wex) when (wex.NativeErrorCode == 1223) { }
+            catch (Exception ex)
+            {
+                Logger.Error("elevate-ui", ex);
+                MessageBox.Show(this, L.T("elevate.fail"), L.T("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         // ------------------------------------------------------------------ actions

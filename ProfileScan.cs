@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace WpsRemoval
 {
-    internal enum WpsState { None, Leftovers, Installed }
+    internal enum WpsState { None, NoAccess, Leftovers, Installed }
 
     internal sealed class ProfileHit
     {
@@ -17,7 +18,7 @@ namespace WpsRemoval
         public WpsState State;
         public List<string> Folders = new List<string>();
         public bool IsCurrent;
-        public bool HasWps { get { return State != WpsState.None; } }
+        public bool HasWps { get { return State == WpsState.Installed || State == WpsState.Leftovers; } }
     }
 
     internal static class ProfileScan
@@ -118,14 +119,47 @@ namespace WpsRemoval
                 ProfilePath = path,
                 IsCurrent = current
             };
+            if (IsUnreadable(path)
+                || IsUnreadable(Path.Combine(path, "AppData", "Local"))
+                || IsUnreadable(Path.Combine(path, "AppData", "Roaming")))
+            {
+                hit.State = WpsState.NoAccess;
+                return hit;
+            }
+
             foreach (string dir in UserDirs(path))
+            {
+                if (IsUnreadable(dir))
+                {
+                    hit.State = WpsState.NoAccess;
+                    return hit;
+                }
                 if (Directory.Exists(dir)) hit.Folders.Add(dir);
+            }
 
             string install = Path.Combine(path, "AppData", "Local", "Kingsoft", "WPS Office");
             if (ContainsFile(install, "ksolaunch.exe") || ContainsFile(install, "uninst.exe")) hit.State = WpsState.Installed;
             else if (hit.Folders.Count > 0) hit.State = WpsState.Leftovers;
             return hit;
         }
+
+        /// <summary>True when the folder exists but this account may not read it. A missing folder is not unreadable.</summary>
+        static bool IsUnreadable(string path)
+        {
+            uint attr = GetFileAttributesW(path);
+            if (attr == 0xFFFFFFFF)
+                return Marshal.GetLastWin32Error() == 5;
+            if ((attr & 0x10) == 0) return false;
+            try
+            {
+                foreach (string _ in Directory.EnumerateFileSystemEntries(path)) break;
+                return false;
+            }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFileAttributesW(string lpFileName);
 
         static bool ContainsFile(string dir, string name)
         {
