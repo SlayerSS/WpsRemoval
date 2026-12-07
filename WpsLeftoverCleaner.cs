@@ -242,7 +242,7 @@ namespace WpsRemoval
             string tasksDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), sys, "Tasks");
             IEnumerable<string> files;
             try { files = Directory.EnumerateFiles(tasksDir, "*", SearchOption.AllDirectories).ToList(); }
-            catch (Exception ex) { report.Fail("Cannot read scheduled tasks: " + ex.Message); return; }
+            catch (Exception ex) { report.Fail("Cannot read scheduled tasks: " + ex.Message, ex); return; }
 
             foreach (string file in files)
             {
@@ -259,7 +259,7 @@ namespace WpsRemoval
                 {
                     // Task file without a registry entry (orphan): remove the file itself.
                     try { File.Delete(file); report.Done("Deleted orphan task file " + taskName); }
-                    catch (Exception ex) { report.Fail("Cannot delete scheduled task " + taskName + ": " + ex.Message); }
+                    catch (Exception ex) { report.Fail("Cannot delete scheduled task " + taskName + ": " + ex.Message, ex); }
                 }
             }
         }

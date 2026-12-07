@@ -54,31 +54,11 @@ for %%E in (%APPS%) do (
     reg add "%POL%\DisallowRun" /v "%%E" /t REG_SZ /d "%%E" /f >nul 2>&1 || set "ERR=1"
 )
 
-:: 2. Machine-wide block via Image File Execution Options (also stops cmd/PowerShell launches)
-for %%E in (%IFEO_APPS%) do (
-    reg add "%IFEO%\%%E" /v Debugger /t REG_SZ /d "cmd.exe /c exit" /f /reg:64 >nul 2>&1 || set "ERR=1"
-    reg add "%IFEO%\%%E" /v Debugger /t REG_SZ /d "cmd.exe /c exit" /f /reg:32 >nul 2>&1 || set "ERR=1"
-)
-
-:: 3. Software Restriction Policy (Group Policy: Computer Configuration > Windows Settings > Security Settings
-::    > Software Restriction Policies). Path rules accept wildcards, so installers with any file name
-::    (WPSOffice_12.x.exe, wps_office_*.exe ...) and anything run from the WPS folders are refused.
-::    Existing SRP configuration is left untouched; only the base values are created when missing.
-set "SRP=HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers"
-reg query "%SRP%" /v DefaultLevel >nul 2>&1 || (
-    reg add "%SRP%" /v DefaultLevel /t REG_DWORD /d 262144 /f >nul 2>&1 || set "ERR=1"
-    reg add "%SRP%" /v TransparentEnabled /t REG_DWORD /d 1 /f >nul 2>&1
-    reg add "%SRP%" /v PolicyScope /t REG_DWORD /d 0 /f >nul 2>&1
-    reg add "%SRP%" /v AuthenticodeEnabled /t REG_DWORD /d 0 /f >nul 2>&1
-)
-:: File types the policy applies to (what gpedit writes by default). Without it SRP may enforce nothing.
-reg query "%SRP%" /v ExecutableTypes >nul 2>&1 || reg add "%SRP%" /v ExecutableTypes /t REG_MULTI_SZ /s "," /d "ADE,ADP,BAS,BAT,CHM,CMD,COM,CPL,CRT,EXE,HLP,HTA,INF,INS,ISP,LNK,MDB,MDE,MSC,MSI,MSP,MST,OCX,PCD,PIF,REG,SCR,SHS,URL,VB,WSC" /f >nul 2>&1
-call :srp_add 01 "*\WPSOffice*.exe"
-call :srp_add 02 "*\wps_office*.exe"
-call :srp_add 05 "*\wps_wid*.exe"
-call :srp_add 06 "*\konlinesetup*.exe"
-call :srp_add 03 "*\Kingsoft\WPS Office\*"
-call :srp_add 04 "*\WPS Office\*"
+:: 2. IFEO Debugger and Software Restriction Policies are not applied.
+::    They are machine-wide, so one account's block changes every user, and antivirus
+::    products hold those writes until the script exits 1. Removal still deletes an old
+::    block of this kind. The active block is DisallowRun in the selected account only.
+ECHO Per-user DisallowRun only. Machine-wide IFEO and SRP are not set.
 
 :: 4a. Machine-wide leftovers of earlier installs (configuration only). The user's WPS Cloud document
 ::     folders are deliberately NOT touched.

@@ -12,10 +12,51 @@ namespace WpsRemoval
         public readonly List<string> Lines = new List<string>();
         public int Changed;
         public int Failed;
+        public bool BlockedByAntivirus;
 
         public void Done(string message) { Changed++; Lines.Add("INFO  " + message); }
         public void Note(string message) { Lines.Add("INFO  " + message); }
-        public void Fail(string message) { Failed++; Lines.Add("WARN  " + message); }
+
+        public void Fail(string message)
+        {
+            Failed++;
+            Lines.Add("WARN  " + message);
+            if (LooksLikeAntivirus(message)) BlockedByAntivirus = true;
+        }
+
+        public void Fail(Exception ex)
+        {
+            if (ex == null) return;
+            Fail(ex.Message);
+            if (IsAntivirus(ex)) BlockedByAntivirus = true;
+        }
+
+        public void Fail(string message, Exception ex)
+        {
+            Fail(message);
+            if (IsAntivirus(ex)) BlockedByAntivirus = true;
+        }
+
+        /// <summary>Windows returns 225/226 when a security product stops the operation.</summary>
+        public static bool IsAntivirus(Exception ex)
+        {
+            if (ex == null) return false;
+            int code = ex.HResult & 0xFFFF;
+            if (code == 225 || code == 226) return true;
+            if (LooksLikeAntivirus(ex.Message)) return true;
+            return IsAntivirus(ex.InnerException);
+        }
+
+        public static bool LooksLikeAntivirus(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return false;
+            return message.IndexOf("virus", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("antivirus", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("антивирус", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("0x800700E1", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("potentially unwanted", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("controlled folder", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
 
         public void WriteTo(string path)
         {
@@ -86,8 +127,8 @@ namespace WpsRemoval
             return ProgIdPrefixes.Any(p => progId.StartsWith(p, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Every command line / icon path found under a ProgID (all shell verbs + DefaultIcon).</summary>
-        public static IEnumerable<string> ProgIdCommands(RegistryKey classes, string progId)
+        /// <summary>Shell verb command lines of a ProgID. DefaultIcon is not included: WPS often leaves its icon on an Office ProgID while the open command stays Word or Excel.</summary>
+        public static IEnumerable<string> ProgIdShellCommands(RegistryKey classes, string progId)
         {
             var result = new List<string>();
             try
@@ -95,8 +136,6 @@ namespace WpsRemoval
                 using (RegistryKey k = classes.OpenSubKey(progId))
                 {
                     if (k == null) return result;
-                    using (RegistryKey icon = k.OpenSubKey("DefaultIcon"))
-                        if (icon != null) result.Add(icon.GetValue("") as string);
                     using (RegistryKey shell = k.OpenSubKey("shell"))
                     {
                         if (shell == null) return result;
@@ -107,6 +146,21 @@ namespace WpsRemoval
                 }
             }
             catch { }
+            return result.Where(s => !string.IsNullOrEmpty(s));
+        }
+
+        /// <summary>Shell commands plus DefaultIcon.</summary>
+        public static IEnumerable<string> ProgIdCommands(RegistryKey classes, string progId)
+        {
+            var result = new List<string>();
+            try
+            {
+                using (RegistryKey k = classes.OpenSubKey(progId))
+                using (RegistryKey icon = k?.OpenSubKey("DefaultIcon"))
+                    if (icon != null) result.Add(icon.GetValue("") as string);
+            }
+            catch { }
+            result.AddRange(ProgIdShellCommands(classes, progId));
             return result.Where(s => !string.IsNullOrEmpty(s));
         }
 
@@ -121,7 +175,7 @@ namespace WpsRemoval
         public static bool IsWpsProgId(RegistryKey classes, string progId)
         {
             if (HasWpsProgIdName(progId)) return true;
-            return ProgIdCommands(classes, progId).Any(LooksLikeWpsPath);
+            return ProgIdShellCommands(classes, progId).Any(LooksLikeWpsPath);
         }
 
         /// <summary>
@@ -168,7 +222,7 @@ namespace WpsRemoval
                 parent.DeleteSubKeyTree(name, false);
                 report.Done("Deleted " + display);
             }
-            catch (Exception ex) { report.Fail("Cannot delete " + display + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail("Cannot delete " + display + ": " + ex.Message, ex); }
         }
 
         public static void DeleteValue(RegistryKey key, string name, string display, RepairReport report)
@@ -178,7 +232,7 @@ namespace WpsRemoval
                 key.DeleteValue(name, false);
                 report.Done("Deleted " + display);
             }
-            catch (Exception ex) { report.Fail("Cannot delete " + display + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail("Cannot delete " + display + ": " + ex.Message, ex); }
         }
     }
 }

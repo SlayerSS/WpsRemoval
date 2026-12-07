@@ -33,7 +33,7 @@ namespace WpsRemoval
 
             hive._base = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Default);
             try { hive.Root = hive._base.OpenSubKey(sid, true); }
-            catch (Exception ex) { report.Fail("HKU\\" + sid + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail("HKU\\" + sid + ": " + ex.Message, ex); }
 
             if (hive.Root != null)
             {
@@ -59,7 +59,7 @@ namespace WpsRemoval
 
             hive._loadedName = sid;
             try { hive.Root = hive._base.OpenSubKey(sid, true); }
-            catch (Exception ex) { report.Fail("Loaded hive is not readable: " + ex.Message); }
+            catch (Exception ex) { report.Fail("Loaded hive is not readable: " + ex.Message, ex); }
             hive._disposeRoot = hive.Root != null;
             if (hive.Root == null) report.Fail("Loaded hive is not readable");
             return hive;

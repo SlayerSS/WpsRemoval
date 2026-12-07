@@ -59,7 +59,7 @@ namespace WpsRemoval
         /// <summary>True when the Office ProgID exists and really opens an Office program that is on disk.</summary>
         public static bool OfficeProgIdUsable(RegistryKey classes, string progId)
         {
-            List<string> cmds = WpsTraces.ProgIdCommands(classes, progId).ToList();
+            List<string> cmds = WpsTraces.ProgIdShellCommands(classes, progId).ToList();
             if (cmds.Count == 0 || cmds.Any(WpsTraces.LooksLikeWpsPath)) return false;
             return cmds.Any(c => !WpsTraces.FileMissing(c));
         }
@@ -67,7 +67,7 @@ namespace WpsRemoval
         /// <summary>Office ProgID that exists but was rewritten to run WPS (only an Office repair can bring the real one back).</summary>
         private static bool OfficeProgIdHijacked(RegistryKey classes, string progId)
         {
-            return WpsTraces.ProgIdCommands(classes, progId).Any(WpsTraces.LooksLikeWpsPath);
+            return WpsTraces.ProgIdShellCommands(classes, progId).Any(WpsTraces.LooksLikeWpsPath);
         }
 
         public static bool IsClickToRunOffice(out string clientExe, out string platform, out string culture)
@@ -131,7 +131,7 @@ namespace WpsRemoval
                             using (RegistryKey ext = classes.CreateSubKey(pair.Key)) ext.SetValue("", pair.Value);
                             report.Done("HKCU " + pair.Key + " -> " + pair.Value + " (per-user fallback)");
                         }
-                        catch (Exception ex) { report.Fail("HKCU " + pair.Key + ": " + ex.Message); }
+                        catch (Exception ex) { report.Fail("HKCU " + pair.Key + ": " + ex.Message, ex); }
                     }
                 }
 
@@ -161,7 +161,7 @@ namespace WpsRemoval
             {
                 RegistryKey key;
                 try { key = classes.OpenSubKey(ext, true); }
-                catch (Exception ex) { report.Fail(root + " " + ext + ": " + ex.Message); continue; }
+                catch (Exception ex) { report.Fail(root + " " + ext + ": " + ex.Message, ex); continue; }
                 if (key == null) continue;
                 using (key)
                 {
@@ -194,7 +194,7 @@ namespace WpsRemoval
                                 report.Done(root + " " + ext + ": removed association " + current);
                             }
                         }
-                        catch (Exception ex) { report.Fail(root + " " + ext + ": " + ex.Message); }
+                        catch (Exception ex) { report.Fail(root + " " + ext + ": " + ex.Message, ex); }
                     }
 
                     CleanOpenWithProgids(key, lookup, root + " " + ext, report, wpsProgIds);
@@ -210,11 +210,107 @@ namespace WpsRemoval
                         bool wpsNew = shellNew != null && shellNew.GetValueNames().Any(n => WpsTraces.LooksLikeWpsPath(shellNew.GetValue(n) as string));
                         if (wpsNew) WpsTraces.DeleteTree(key, "ShellNew", root + " " + ext + "\\ShellNew", report);
                     }
+
+                    string iconHandler = null;
+                    using (RegistryKey handler = key.OpenSubKey(@"shellex\IconHandler"))
+                        if (handler != null) iconHandler = handler.GetValue("") as string;
+                    if (IconHandlerIsWps(lookup, iconHandler))
+                        WpsTraces.DeleteTree(key, @"shellex\IconHandler", root + " " + ext + " IconHandler", report);
                 }
             }
 
             foreach (string exe in WpsTraces.AppExeNames)
+            {
+                string command = null;
+                using (RegistryKey app = classes.OpenSubKey(@"Applications\" + exe))
+                {
+                    if (app == null) continue;
+                    using (RegistryKey cmd = app.OpenSubKey(@"shell\open\command"))
+                        if (cmd != null) command = cmd.GetValue("") as string;
+                }
                 WpsTraces.DeleteTree(classes, @"Applications\" + exe, root + @" Classes\Applications\" + exe, report);
+                if (!string.IsNullOrEmpty(command))
+                    report.Done(string.Format(L.T(machine ? "log.openWithMachine" : "log.openWithUser"), exe, command));
+            }
+
+            RepairOfficeIcons(classes, lookup, machine, report);
+        }
+
+        /// <summary>WPS leaves its own icon on Word/Excel. The file still opens in Office, but the icon is blank.</summary>
+        static void RepairOfficeIcons(RegistryKey classes, RegistryKey lookup, bool machine, RepairReport report)
+        {
+            foreach (var pair in OfficeProgIds)
+            {
+                if (!OfficeProgIdUsable(lookup, pair.Value)) continue;
+                string exe = OfficeExe(lookup, pair.Value);
+                if (string.IsNullOrEmpty(exe)) continue;
+                RepairOneIcon(classes, pair.Value + @"\DefaultIcon", exe, pair.Key, machine, report);
+                RepairOneIcon(classes, pair.Key + @"\DefaultIcon", exe, pair.Key, machine, report);
+            }
+        }
+
+        static void RepairOneIcon(RegistryKey classes, string path, string exe, string ext, bool machine, RepairReport report)
+        {
+            RegistryKey icon;
+            try { icon = classes.OpenSubKey(path, true); }
+            catch { return; }
+            if (icon == null) return;
+            using (icon)
+            {
+                string current = icon.GetValue("") as string;
+                if (string.IsNullOrEmpty(current)) return;
+                if (!WpsTraces.LooksLikeWpsPath(current) && !WpsTraces.FileMissing(current)) return;
+                string updated = "\"" + exe + "\",0";
+                try
+                {
+                    icon.SetValue("", updated);
+                    report.Done(string.Format(L.T(machine ? "log.iconMachine" : "log.iconUser"), ext, current, updated));
+                }
+                catch (Exception ex) { report.Fail(ext + " icon: " + ex.Message, ex); }
+            }
+        }
+
+        static string OfficeExe(RegistryKey lookup, string progId)
+        {
+            foreach (string cmd in WpsTraces.ProgIdShellCommands(lookup, progId))
+            {
+                if (WpsTraces.LooksLikeWpsPath(cmd)) continue;
+                string exe = WpsTraces.ExeOf(cmd);
+                if (string.IsNullOrEmpty(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                try { if (File.Exists(exe)) return exe; } catch { }
+            }
+            string name = progId.StartsWith("Word.", StringComparison.OrdinalIgnoreCase) ? "WINWORD.EXE"
+                : progId.StartsWith("Excel.", StringComparison.OrdinalIgnoreCase) ? "EXCEL.EXE"
+                : progId.StartsWith("PowerPoint.", StringComparison.OrdinalIgnoreCase) ? "POWERPNT.EXE"
+                : null;
+            if (name == null) return null;
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + name))
+                {
+                    string path = key == null ? null : key.GetValue("") as string;
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path)) return path;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static bool IconHandlerIsWps(RegistryKey classes, string clsid)
+        {
+            if (string.IsNullOrEmpty(clsid) || classes == null) return false;
+            try
+            {
+                foreach (string prefix in new[] { "", @"WOW6432Node\" })
+                using (RegistryKey key = classes.OpenSubKey(prefix + @"CLSID\" + clsid))
+                {
+                    if (key == null) continue;
+                    using (RegistryKey server = key.OpenSubKey("InprocServer32") ?? key.OpenSubKey("LocalServer32"))
+                        if (WpsTraces.LooksLikeWpsPath(server == null ? null : server.GetValue("") as string)) return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void CleanOpenWithProgids(RegistryKey extKey, RegistryKey lookup, string display, RepairReport report, HashSet<string> wpsProgIds)
@@ -275,7 +371,7 @@ namespace WpsRemoval
                             catch (Exception ex)
                             {
                                 // Windows 11 UCPD protects some types (.pdf): the user must pick the app once in Settings.
-                                report.Fail("HKCU FileExts " + ext + "\\" + choiceName + " (" + progId + ") locked by Windows: " + ex.Message);
+                                report.Fail("HKCU FileExts " + ext + "\\" + choiceName + " (" + progId + ") locked by Windows: " + ex.Message, ex);
                             }
                         }
 
@@ -316,7 +412,7 @@ namespace WpsRemoval
                 foreach (string name in classes.GetSubKeyNames())
                     if (!name.StartsWith(".") && WpsTraces.HasWpsProgIdName(name)) targets.Add(name);
             }
-            catch (Exception ex) { report.Fail(root + " cannot list Classes: " + ex.Message); }
+            catch (Exception ex) { report.Fail(root + " cannot list Classes: " + ex.Message, ex); }
 
             foreach (string progId in targets)
             {
@@ -396,10 +492,12 @@ namespace WpsRemoval
         private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
         /// <summary>Tells Explorer the associations changed and rebuilds the icon cache.</summary>
-        public static void RefreshShell()
+        /// <param name="rebuildCache">ie4uinit rebuilds icons for every account. Used only when shared components are cleaned.</param>
+        public static void RefreshShell(bool rebuildCache)
         {
             try { SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero); }
             catch (Exception ex) { Logger.Warn("SHChangeNotify failed: " + ex.Message); }
+            if (!rebuildCache) return;
             try
             {
                 string ie4 = Path.Combine(Environment.SystemDirectory, "ie4uinit.exe");

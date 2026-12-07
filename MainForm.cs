@@ -95,6 +95,12 @@ namespace WpsRemoval
                 _details.BackColor = Color.White;
                 Scan();
             };
+            Shown += (s, e) =>
+            {
+                if (_list.SelectedItems.Count == 0) return;
+                _list.SelectedItems[0].Focused = true;
+                ActiveControl = _list;
+            };
         }
 
         // ------------------------------------------------------------------ layout
@@ -372,6 +378,7 @@ namespace WpsRemoval
                     if (hit.HasWps) item.Font = _bold;
                     _list.Items.Add(item);
                     if (keep != null && hit.Sid.Equals(keep, StringComparison.OrdinalIgnoreCase)) pick = item;
+                    else if (keep == null && hit.IsCurrent) pick = item;
                 }
                 if (pick == null && _list.Items.Count > 0) pick = _list.Items[0];
                 _list.EndUpdate();
@@ -406,7 +413,10 @@ namespace WpsRemoval
             var sb = new StringBuilder();
             sb.Append(L.T("lbl.account")).Append(":  ").Append(_selected.Account).Append(nl);
             sb.Append(L.T("lbl.state")).Append(":  ").Append(StateText(_selected.State)).Append(nl);
-            sb.Append(L.T("lbl.profile")).Append(":  ").Append(_selected.ProfilePath).Append(nl).Append(nl);
+            sb.Append(L.T("lbl.profile")).Append(":  ").Append(_selected.ProfilePath).Append(nl);
+            foreach (string trace in _selected.Findings)
+                sb.Append(string.Format(L.T("det.trace"), trace)).Append(nl);
+            sb.Append(nl);
 
             if (_selected.State == WpsState.NoAccess)
                 sb.Append(L.T("det.noAccess")).Append(nl);
@@ -519,7 +529,15 @@ namespace WpsRemoval
                 return;
 
             int rc = await RunAsync(job);
-            ShowResult(rc, false);
+            while (rc == 3 && AskAgainAfterAntivirus())
+                rc = await RunAsync(job);
+            if (rc != 3) ShowResult(rc, false);
+        }
+
+        bool AskAgainAfterAntivirus()
+        {
+            return MessageBox.Show(this, L.T("ask.antivirus"), L.T("app.title"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         async Task UnblockAsync()
@@ -535,7 +553,9 @@ namespace WpsRemoval
                 Sids = _selected == null ? new List<string>() : new List<string> { _selected.Sid }
             };
             int rc = await RunAsync(job);
-            ShowResult(rc, true);
+            while (rc == 3 && AskAgainAfterAntivirus())
+                rc = await RunAsync(job);
+            if (rc != 3) ShowResult(rc, true);
         }
 
         static bool NeedsElevation(RemovalJob job)

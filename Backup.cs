@@ -50,7 +50,7 @@ namespace WpsRemoval
             }
             catch (Exception ex)
             {
-                report.Fail(L.T("log.backupFail") + " " + ex.Message);
+                report.Fail(L.T("log.backupFail") + " " + ex.Message, ex);
                 Enabled = false;
                 return false;
             }
@@ -72,7 +72,7 @@ namespace WpsRemoval
             }
             catch (Exception ex)
             {
-                report.Fail(source + ": " + ex.Message);
+                report.Fail(source + ": " + ex.Message, ex);
                 return false;
             }
         }
@@ -90,7 +90,7 @@ namespace WpsRemoval
             }
             catch (Exception ex)
             {
-                report.Fail(source + ": " + ex.Message);
+                report.Fail(source + ": " + ex.Message, ex);
                 return false;
             }
         }
@@ -125,7 +125,7 @@ namespace WpsRemoval
             }
             catch (Exception ex)
             {
-                report.Fail(fullKey + ": " + ex.Message);
+                report.Fail(fullKey + ": " + ex.Message, ex);
                 return false;
             }
         }

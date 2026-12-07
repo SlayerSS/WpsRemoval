@@ -17,6 +17,7 @@ namespace WpsRemoval
         public string ProfilePath;
         public WpsState State;
         public List<string> Folders = new List<string>();
+        public List<string> Findings = new List<string>();
         public bool IsCurrent;
         public bool HasWps { get { return State == WpsState.Installed || State == WpsState.Leftovers; } }
     }
@@ -138,9 +139,95 @@ namespace WpsRemoval
             }
 
             string install = Path.Combine(path, "AppData", "Local", "Kingsoft", "WPS Office");
-            if (ContainsFile(install, "ksolaunch.exe") || ContainsFile(install, "uninst.exe")) hit.State = WpsState.Installed;
+            string exe;
+            if (ContainsExe(install, out exe))
+            {
+                hit.State = WpsState.Installed;
+                AddFinding(hit, exe);
+            }
             else if (hit.Folders.Count > 0) hit.State = WpsState.Leftovers;
+            NoteRegistry(hit);
             return hit;
+        }
+
+        /// <summary>A logged-on account keeps WPS in "Open with" even when the folder scan missed it.</summary>
+        static void NoteRegistry(ProfileHit hit)
+        {
+            try
+            {
+                if (hit.IsCurrent) NoteHive(hit, Registry.CurrentUser);
+                if (!Admin.IsAdmin) return;
+                using (RegistryKey users = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Default))
+                {
+                    using (RegistryKey hk = users.OpenSubKey(hit.Sid))
+                        if (hk != null) NoteHive(hit, hk);
+                    using (RegistryKey classes = users.OpenSubKey(hit.Sid + "_Classes"))
+                        if (classes != null) NoteClasses(hit, classes);
+                }
+            }
+            catch { }
+        }
+
+        static void NoteHive(ProfileHit hit, RegistryKey root)
+        {
+            try
+            {
+                using (RegistryKey kingsoft = root.OpenSubKey(@"Software\Kingsoft"))
+                    if (kingsoft != null) AddFinding(hit, @"Software\Kingsoft");
+                using (RegistryKey classes = root.OpenSubKey(@"Software\Classes"))
+                    if (classes != null) NoteClasses(hit, classes);
+            }
+            catch { }
+        }
+
+        static void NoteClasses(ProfileHit hit, RegistryKey classes)
+        {
+            foreach (string exe in new[] { "wps.exe", "et.exe", "wpp.exe", "ksolaunch.exe" })
+            {
+                try
+                {
+                    using (RegistryKey app = classes.OpenSubKey(@"Applications\" + exe))
+                    {
+                        if (app == null) continue;
+                        string command = null;
+                        using (RegistryKey cmd = app.OpenSubKey(@"shell\open\command"))
+                            if (cmd != null) command = cmd.GetValue("") as string;
+                        AddFinding(hit, string.IsNullOrEmpty(command) ? @"Applications\" + exe : command);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        static void AddFinding(ProfileHit hit, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (hit.Findings.Any(f => string.Equals(f, text, StringComparison.OrdinalIgnoreCase))) return;
+            hit.Findings.Add(text);
+            if (hit.State == WpsState.None) hit.State = WpsState.Leftovers;
+        }
+
+        static bool ContainsExe(string dir, out string found)
+        {
+            found = null;
+            if (!Directory.Exists(dir)) return false;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir, "*.exe", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(file);
+                    if (name.Equals("wps.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        found = file;
+                        return true;
+                    }
+                    if (found == null && (name.Equals("ksolaunch.exe", StringComparison.OrdinalIgnoreCase)
+                                          || name.Equals("uninst.exe", StringComparison.OrdinalIgnoreCase)))
+                        found = file;
+                }
+            }
+            catch { }
+            return found != null;
         }
 
         /// <summary>True when the folder exists but this account may not read it. A missing folder is not unreadable.</summary>
@@ -160,13 +247,6 @@ namespace WpsRemoval
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetFileAttributesW(string lpFileName);
-
-        static bool ContainsFile(string dir, string name)
-        {
-            if (!Directory.Exists(dir)) return false;
-            try { return Directory.EnumerateFiles(dir, name, SearchOption.AllDirectories).Any(); }
-            catch { return false; }
-        }
 
         static string AccountName(string sid, string profile)
         {

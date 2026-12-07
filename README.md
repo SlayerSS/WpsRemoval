@@ -5,14 +5,14 @@
 <h1 align="center">Удаление WPS</h1>
 
 <p align="center">
-  <strong>Версия 1.0</strong><br>
+  <strong>Версия 1.1</strong><br>
   <strong>Made by Slayer NSK</strong><br>
   В помощь системным администраторам.<br>
   Для сервера, где WPS стоит в профиле пользователя и штатным удалятором не снимается.
 </p>
 
 <p align="center">
-  <a href="https://github.com/SlayerSS/WpsRemoval/releases/tag/v1.0"><strong>Скачать версию 1.0</strong></a>
+  <a href="https://github.com/SlayerSS/WpsRemoval/releases/tag/v1.1"><strong>Скачать версию 1.1</strong></a>
 </p>
 
 ## Скачать
@@ -21,10 +21,14 @@
 
 | | Файл | Размер | Когда брать |
 |---|---|---|---|
-| Маленький | [WpsRemoval.exe](https://github.com/SlayerSS/WpsRemoval/releases/download/v1.0/WpsRemoval.exe) | 290 КБ | На компьютере уже есть [среда .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) для классических приложений Windows |
-| Для сервера | [WpsRemoval-full.exe](https://github.com/SlayerSS/WpsRemoval/releases/download/v1.0/WpsRemoval-full.exe) | 49 МБ | Ничего ставить не нужно: всё уже внутри |
+| Маленький | [WpsRemoval.exe](https://github.com/SlayerSS/WpsRemoval/releases/download/v1.1/WpsRemoval.exe) | 301 КБ | На компьютере уже есть [среда .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) для классических приложений Windows |
+| Для сервера | [WpsRemoval-full.exe](https://github.com/SlayerSS/WpsRemoval/releases/download/v1.1/WpsRemoval-full.exe) | 49 МБ | Ничего ставить не нужно: всё уже внутри |
 
 На сервер берите большой файл.
+
+## Что нового в 1.1
+
+При запуске выделена учётка, под которой открыта программа. В журнале внизу окна видно, какие учётки меняются, а какие не трогаются. Значок Word и Excel возвращается у той учётки, которую чистят. Запрет WPS ставится выбранным учёткам, а не всему компьютеру. Если антивирус остановил шаг, программа просит отключить его и повторить.
 
 ## Почему штатное удаление не срабатывает
 
@@ -48,7 +52,7 @@ WPS Office на сервере ставится обычному пользов�
 По отдельным отметкам, они выключены или включены прямо в окне:
 
 - общие компоненты: службы, задания планировщика, Program Files и ProgramData
-- запрет установки и запуска WPS для всех пользователей компьютера
+- запрет запуска WPS для выбранных учёток
 - копия удаляемого рядом с программой, в папке `WpsBackup-дата`
 
 Копия включена по умолчанию. Если сохранить её не удалось, эти файлы не удаляются.

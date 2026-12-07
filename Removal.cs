@@ -146,6 +146,7 @@ namespace WpsRemoval
                 }
             }
             catch (Win32Exception wex) when (wex.NativeErrorCode == 1223) { return -2; }
+            catch (Win32Exception wex) when (wex.NativeErrorCode == 225 || wex.NativeErrorCode == 226) { return 3; }
             catch (Exception ex)
             {
                 Logger.Error("elevate", ex);
@@ -159,10 +160,7 @@ namespace WpsRemoval
             int cursor = 0;
             Backup.Reset(job.Backup);
             if (job.Backup && !job.Unblock && !Backup.Prepare(report))
-            {
-                Drain(report, ref cursor);
-                return 1;
-            }
+                return Finish(report, ref cursor, false);
             bool admin = Admin.IsAdmin;
             if (!admin)
             {
@@ -187,9 +185,7 @@ namespace WpsRemoval
                         if (hive.UnloadFailed) report.Fail(L.T("log.hiveStuck"));
                     }
                 }
-                Drain(report, ref cursor);
-                JobLog.Write(L.T("log.done"));
-                return report.Failed == 0 ? 0 : 1;
+                return Finish(report, ref cursor);
             }
 
             if (job.Sids.Count == 0 && !job.Machine)
@@ -198,11 +194,24 @@ namespace WpsRemoval
                 return 1;
             }
 
+            JobLog.Write(L.T("log.scopeUser"));
+            try
+            {
+                foreach (ProfileHit other in ProfileScan.Load())
+                {
+                    if (!other.HasWps) continue;
+                    if (job.Sids.Any(s => s.Equals(other.Sid, StringComparison.OrdinalIgnoreCase))) continue;
+                    JobLog.Write(string.Format(L.T("log.untouched"), other.Account));
+                }
+            }
+            catch { }
+
             if (job.Machine)
             {
+                JobLog.Write(L.T("log.machineScope"));
                 JobLog.Write(L.T("log.services"));
                 try { WpsLeftoverCleaner.StopWpsServices(report); }
-                catch (Exception ex) { report.Fail(ex.Message); }
+                catch (Exception ex) { report.Fail(ex); }
                 Drain(report, ref cursor);
             }
 
@@ -226,9 +235,9 @@ namespace WpsRemoval
             {
                 JobLog.Write(L.T("log.machine"));
                 try { FileAssocRestorer.RestoreMachine(report); }
-                catch (Exception ex) { report.Fail(ex.Message); }
+                catch (Exception ex) { report.Fail(ex); }
                 try { WpsLeftoverCleaner.CleanMachine(report); }
-                catch (Exception ex) { report.Fail(ex.Message); }
+                catch (Exception ex) { report.Fail(ex); }
                 Backup.Scope = "Machine";
                 Backup.ContentRoot = null;
                 foreach (string dir in ProfileScan.MachineDirs()) DeleteWpsDir(dir, report);
@@ -236,8 +245,18 @@ namespace WpsRemoval
                 Drain(report, ref cursor);
             }
 
-            try { FileAssocRestorer.RefreshShell(); } catch { }
-            JobLog.Write(L.T("log.done"));
+            try { FileAssocRestorer.RefreshShell(job.Machine); } catch { }
+            if (!job.Machine) JobLog.Write(L.T("log.iconCache"));
+            return Finish(report, ref cursor);
+        }
+
+        /// <summary>3 means a security product stopped a step. The window then asks to turn it off and retry.</summary>
+        static int Finish(RepairReport report, ref int cursor, bool done = true)
+        {
+            if (report.BlockedByAntivirus) report.Note(L.T("log.antivirus"));
+            Drain(report, ref cursor);
+            if (done) JobLog.Write(L.T("log.done"));
+            if (report.BlockedByAntivirus) return 3;
             return report.Failed == 0 ? 0 : 1;
         }
 
@@ -262,12 +281,12 @@ namespace WpsRemoval
                 {
                     JobLog.Write(L.T("log.assoc"));
                     try { FileAssocRestorer.RestoreUser(hive.Root, report, machineFixed); }
-                    catch (Exception ex) { report.Fail(ex.Message); }
+                    catch (Exception ex) { report.Fail(ex); }
                     CleanLoadedClasses(sid, report);
 
                     JobLog.Write(L.T("log.reg"));
                     try { WpsLeftoverCleaner.CleanUser(hive.Root, report, true); }
-                    catch (Exception ex) { report.Fail(ex.Message); }
+                    catch (Exception ex) { report.Fail(ex); }
                     DeleteUserKeys(hive.Root, sid, report);
                     Drain(report, ref cursor);
                 }
@@ -309,7 +328,7 @@ namespace WpsRemoval
                     if (classes != null) FileAssocRestorer.CleanClassesRoot(classes, "HKU_Classes", report);
                 }
             }
-            catch (Exception ex) { report.Fail("HKU_Classes: " + ex.Message); }
+            catch (Exception ex) { report.Fail("HKU_Classes: " + ex.Message, ex); }
         }
 
         /// <summary>Stops only processes of this account whose program file is in a WPS folder.</summary>
@@ -336,7 +355,7 @@ namespace WpsRemoval
                         killed++;
                         report.Note("Stopped " + image);
                     }
-                    catch (Exception ex) { report.Fail(name + " pid " + p.Id + ": " + ex.Message); }
+                    catch (Exception ex) { report.Fail(name + " pid " + p.Id + ": " + ex.Message, ex); }
                     finally { p.Dispose(); }
                 }
             }
@@ -371,7 +390,7 @@ namespace WpsRemoval
                         foreach (string path in keys) DeleteKey(hklm, path, "HKLM", tag, regView, report);
                     }
                 }
-                catch (Exception ex) { report.Fail(ex.Message); }
+                catch (Exception ex) { report.Fail(ex); }
             }
         }
 
@@ -386,7 +405,7 @@ namespace WpsRemoval
                 root.DeleteSubKeyTree(path, false);
                 report.Done("Deleted " + tag + "\\" + path);
             }
-            catch (Exception ex) { report.Fail(tag + "\\" + path + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail(tag + "\\" + path + ": " + ex.Message, ex); }
         }
 
         /// <summary>Deletes a folder only when its own name is a WPS one. Returns the number of items left.</summary>
@@ -405,7 +424,7 @@ namespace WpsRemoval
             if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
             {
                 try { Directory.Delete(dir, false); report.Done("Removed link " + dir); return 0; }
-                catch (Exception ex) { report.Fail(dir + ": " + ex.Message); return 1; }
+                catch (Exception ex) { report.Fail(dir + ": " + ex.Message, ex); return 1; }
             }
             if (!Backup.CopyDirectory(dir, report)) return 1;
             int failed = DeleteTree(dir);
@@ -443,7 +462,7 @@ namespace WpsRemoval
                     foreach (string sub in Directory.GetDirectories(programs))
                         if (IsWpsShortcutName(System.IO.Path.GetFileName(sub))) DeleteShortcutFolder(sub, report);
                 }
-                catch (Exception ex) { report.Fail(programs + ": " + ex.Message); }
+                catch (Exception ex) { report.Fail(programs + ": " + ex.Message, ex); }
             }
         }
 
@@ -475,10 +494,10 @@ namespace WpsRemoval
                         File.Delete(file);
                         report.Done("Deleted " + file);
                     }
-                    catch (Exception ex) { report.Fail(file + ": " + ex.Message); }
+                    catch (Exception ex) { report.Fail(file + ": " + ex.Message, ex); }
                 }
             }
-            catch (Exception ex) { report.Fail(dir + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail(dir + ": " + ex.Message, ex); }
         }
 
         /// <summary>Start-menu folder of WPS: removed only when it holds nothing but shortcuts.</summary>
@@ -497,7 +516,7 @@ namespace WpsRemoval
                 if (DeleteTree(dir) == 0) report.Done("Deleted " + dir);
                 else report.Fail("Left items in " + dir);
             }
-            catch (Exception ex) { report.Fail(dir + ": " + ex.Message); }
+            catch (Exception ex) { report.Fail(dir + ": " + ex.Message, ex); }
         }
 
         static string ShellFolder(RegistryKey hive, string valueName, string profile, string fallback)
@@ -565,13 +584,18 @@ namespace WpsRemoval
             if (remove) args.Append(" /remove");
             if (!string.IsNullOrEmpty(sid)) args.Append(" " + sid);
             if (!string.IsNullOrEmpty(profile)) args.Append(" \"" + System.IO.Path.Combine(profile, "AppData", "Local") + "\"");
-            int rc = RunEmbeddedBat(args.ToString());
-            if (rc == 0) report.Done(remove ? "Block removed" : "Block applied");
-            else report.Fail("Block script exit " + rc);
+            int rc = RunEmbeddedBat(args.ToString(), report);
+            if (rc == 0) report.Done(L.T(remove ? "log.blockOff" : "log.blockOn"));
+            else
+            {
+                report.Fail(string.Format(L.T("log.blockFail"), rc));
+                // A failed or hung block is what the antivirus stops: registry policy and folder locks.
+                report.BlockedByAntivirus = true;
+            }
         }
 
         /// <summary>Runs from the admin's own %TEMP%: other users cannot replace the script before it starts.</summary>
-        static int RunEmbeddedBat(string arguments)
+        static int RunEmbeddedBat(string arguments, RepairReport report)
         {
             if (!Admin.IsAdmin) return -1;
             string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WpsRemoval-" + Guid.NewGuid().ToString("N"));
@@ -601,7 +625,9 @@ namespace WpsRemoval
                     foreach (string line in output.Split('\n'))
                     {
                         string t = line.Trim();
-                        if (t.Length > 0 && !t.StartsWith("====")) Logger.Info("  [script] " + t);
+                        if (t.Length == 0 || t.StartsWith("====")) continue;
+                        Logger.Info("  [script] " + t);
+                        if (report != null) report.Note(t);
                     }
                     return p.ExitCode;
                 }
